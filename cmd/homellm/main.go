@@ -32,6 +32,14 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "init" {
+		runInit(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "service" {
+		runService(os.Args[2:])
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "code" {
 		runCodeClient(os.Args[2:])
 		return
@@ -88,10 +96,19 @@ func main() {
 		qrFile        = flag.String("qr-file", "", "also write each pairing QR's JSON to this file (for scripts/tests)")
 		controlAddr   = flag.String("control", defaultControlAddr, "localhost address `homellm pair` uses to reach this server (empty = off)")
 		logFile       = flag.String("log", "", "append all output to this file instead of the console (for running as a service)")
+		startOllama   = flag.Bool("start-ollama", true, "start `ollama serve` if -llm-url is a local Ollama that isn't running")
+		configFile    = flag.String("config", "", "settings file (JSON; keys are these flag names); default "+defaultConfigPath()+" if it exists")
 	)
 	var appSpecs multiFlag
 	flag.Var(&appSpecs, "app", "a web app on this PC that paired clients may use, name=url (repeatable), e.g. dubbing=http://127.0.0.1:8000")
 	flag.Parse()
+	cfgPath := *configFile
+	if cfgPath == "" {
+		cfgPath = defaultConfigPath()
+	}
+	if err := applyConfig(flag.CommandLine, cfgPath, *configFile != ""); err != nil {
+		fatal("reading settings", err)
+	}
 	apps, err := home.ParseApps(appSpecs)
 	if err != nil {
 		fatal("bad -app", err)
@@ -219,6 +236,12 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if *llm == "ollama" && *startOllama {
+		// Ollama normally starts with its tray app at login; a service runs before anyone logs
+		// in, so start it ourselves when it isn't there (and keep it running).
+		go home.KeepOllamaRunning(ctx, *llmURL)
+	}
 
 	if *controlAddr != "" {
 		desk = newPairDesk(agent.NewPairingQR, agent.NewPairingCode)

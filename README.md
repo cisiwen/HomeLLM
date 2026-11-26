@@ -234,6 +234,33 @@ signalling backend, though, and each phone saved the old URL from its QR code, s
 PC in the app and pair again (`homellm.exe pair`). Users also have to sign up again if the
 Cognito user pool is new.
 
+## Installing on Windows, macOS or Linux
+
+The home server is one Go binary that runs on all three. Its settings go in a JSON file whose
+keys are the flag names (`homellm -h` lists them), so a background service needs no long
+command line: built-in defaults, then the file, then any flags given.
+
+```bash
+homellm init                 # writes <user config dir>/HomeLLM/config.json for the hosted
+                             # signalling server and the Ollama model found on this machine
+homellm service install      # run it in the background, from login/boot, restarted if it exits
+homellm code                 # a pairing code to type into https://homellm.eiuoo.com (Pair a PC)
+homellm service status       # also: start, stop, restart, uninstall
+```
+
+| | Config + log folder | Service |
+|---|---|---|
+| macOS | `~/Library/Application Support/HomeLLM` | launchd agent `com.homellm.server` (starts at login) |
+| Linux | `~/.config/HomeLLM` | systemd user unit `homellm` (at boot with `loginctl enable-linger`) |
+| Windows | `%AppData%\HomeLLM` | scheduled task `HomeLLM` (at boot, no login needed) |
+
+The identity (device key and secret) stays in `~/.homellm`; copying that folder to a new machine
+keeps every pairing. If Ollama isn't running when HomeLLM starts (a service runs before anyone
+logs in, and Ollama normally starts with its app at login), HomeLLM starts `ollama serve`
+itself and keeps it running (`-start-ollama=false` to turn that off). Pictures, video and
+restyle need ComfyUI, set up separately for now (`deploy/install-comfyui-windows.ps1` on
+Windows with NVIDIA).
+
 ## Running on Windows as a background service
 
 Build on any machine, then copy `homellm.exe.new` and `deploy/install-windows.ps1` into one

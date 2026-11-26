@@ -75,12 +75,20 @@ jobs:
 
       - run: npx cdk deploy ${{ matrix.stack }} --exclusively --require-approval never
 
-  # The PC side can't be deployed from here (nothing on it is reachable from the internet), so
-  # build the Windows binaries for copying over: homellm.exe and homellm-studio.exe.
-  windows:
-    name: Windows binaries
+  # The home server can't be deployed from here (nothing on it is reachable from the internet),
+  # so build it for each system, for copying over: homellm and homellm-studio.
+  binaries:
+    name: Binaries (${{ matrix.os }}-${{ matrix.arch }})
     needs: checks
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - { os: windows, arch: amd64, ext: .exe }
+          - { os: darwin, arch: arm64, ext: '' }
+          - { os: darwin, arch: amd64, ext: '' }
+          - { os: linux, arch: amd64, ext: '' }
+          - { os: linux, arch: arm64, ext: '' }
     steps:
       - uses: actions/checkout@v4
 
@@ -88,13 +96,16 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - run: |
-          GOOS=windows GOARCH=amd64 go build -o dist/homellm.exe ./cmd/homellm
-          GOOS=windows GOARCH=amd64 go build -o dist/homellm-studio.exe ./cmd/studio
-          cp deploy/install-windows.ps1 deploy/install-studio-windows.ps1 dist/
+      - env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          go build -o dist/homellm${{ matrix.ext }} ./cmd/homellm
+          go build -o dist/homellm-studio${{ matrix.ext }} ./cmd/studio
+          if [ "$GOOS" = windows ]; then cp deploy/install-windows.ps1 deploy/install-studio-windows.ps1 dist/; fi
 
       - uses: actions/upload-artifact@v4
         with:
-          name: homellm-windows-${{ github.sha }}
+          name: homellm-${{ matrix.os }}-${{ matrix.arch }}-${{ github.sha }}
           path: dist/
           retention-days: 30

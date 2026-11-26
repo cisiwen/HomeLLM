@@ -32,6 +32,9 @@ jobs:
       - run: go build ./...
       - run: go vet ./...
       - run: go test ./...
+      # homellm service has per-OS code (service_<os>.go): check it builds and vets everywhere.
+      - if: matrix.module == '.'
+        run: for os in windows darwin linux; do GOOS=$os go vet ./cmd/homellm; done
 
   web:
     name: Web pages
