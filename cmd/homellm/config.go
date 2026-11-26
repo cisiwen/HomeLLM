@@ -9,9 +9,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"time"
+
+	"github.com/wweng/homellm/internal/home"
 )
 
 // Settings live in a JSON file whose keys are the flag names, e.g.
@@ -112,6 +115,24 @@ func runInit(args []string) {
 		"llm":    "ollama",
 		"model":  pickOllamaModel(),
 	}
+	// Picture and video making, and Studio, when ComfyUI (deploy/install-comfyui-unix.sh) and
+	// homellm-studio are installed next to HomeLLM.
+	if dir := filepath.Join(appDir(), "ComfyUI"); comfyInstalled(dir) {
+		settings["comfy-dir"] = dir
+		settings["images"] = "comfyui"
+		settings["videos"] = "comfyui"
+		if runtime.GOOS == "darwin" {
+			// Metal counts all memory as GPU memory, so ComfyUI widens fp8 weights to 16-bit:
+			// twice the memory, and ~5x slower once that swaps. Keep them fp8.
+			settings["comfy-args"] = "--fp8_e4m3fn-unet --fp8_e4m3fn-text-enc"
+		}
+	}
+	if exe, err := os.Executable(); err == nil {
+		studio := filepath.Join(filepath.Dir(exe), "homellm-studio"+filepath.Ext(exe))
+		if fi, err := os.Stat(studio); err == nil && !fi.IsDir() {
+			settings["studio"] = studio
+		}
+	}
 	data, _ := json.MarshalIndent(settings, "", "  ")
 	if err := os.MkdirAll(filepath.Dir(*path), 0o755); err != nil {
 		fatal("creating the config folder", err)
@@ -146,4 +167,9 @@ func pickOllamaModel() string {
 		}
 	}
 	return tags.Models[0].Name
+}
+
+func comfyInstalled(dir string) bool {
+	python, _ := home.ComfyUIPaths(dir)
+	return python != ""
 }

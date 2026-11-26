@@ -18,6 +18,8 @@ const MODELS = {
     loraHigh: 'wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors',
     loraLow: 'wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise.safetensors',
   },
+  // Wan 2.2 TI2V 5B: one model for text- and image-to-video, with its own VAE.
+  w5b: { unet: 'wan2.2_ti2v_5B_fp16.safetensors', vae: 'wan2.2_vae.safetensors' },
   textEncoder: 'umt5_xxl_fp8_e4m3fn_scaled.safetensors',
   vae: 'wan_2.1_vae.safetensors',
   flux: 'flux1-schnell-fp8.safetensors',
@@ -28,6 +30,11 @@ const WAN_NEGATIVE = '色调艳丽，过曝，静态，细节模糊不清，字�
 
 const FAST = { steps: 4, split: 2, cfg: 1, shift: 5 };   // with the lightx2v 4-step LoRAs
 const FULL = { steps: 20, split: 10, cfg: 3.5, shift: 8 }; // Wan 2.2's own template
+const W5B = { steps: 20, cfg: 5, shift: 8, fps: 24 };       // Wan 2.2 5B's own template
+const WAN_NAMES = { '14b': 'Wan 2.2 14B', '5b': 'Wan 2.2 5B' };
+// The two 14B experts (13.6 GB each) plus the text encoder are ~34 GB: below this much memory
+// they don't fit together (a 36 GB Mac swapped until it died), so 5B is the default there.
+const WAN14B_MIN_MEMORY = 48 * 2 ** 30;
 
 const MODES = {
   i2v: {
@@ -79,11 +86,11 @@ const LABELS = {
   vae: 'load VAE', start: 'load start image', i2v: 'encode start image', latent: 'empty video latent',
   fckpt: 'load FLUX', fpos: 'encode FLUX prompt', fneg: 'encode FLUX prompt', fsize: 'empty image latent',
   fsample: 'FLUX drawing first frame', fdecode: 'decode first frame', first: 'save first frame',
-  sample_high: 'high-noise expert (motion)', sample_low: 'low-noise expert (detail)', decode: 'VAE decode frames',
+  sample_high: 'high-noise expert (motion)', sample_low: 'low-noise expert (detail)', sample: 'Wan 5B sampling', unet: 'load Wan 5B', decode: 'VAE decode frames',
   video: 'make video', out: 'save',
 };
-const PHASE_COLORS = { load: '#9a9aa6', flux: '#e0a100', high: '#5b5bf0', low: '#18a3a3', decode: '#d0508a' };
-const PHASE_NAMES = { load: 'loading', flux: 'FLUX', high: 'high', low: 'low', decode: 'decode' };
+const PHASE_COLORS = { load: '#9a9aa6', flux: '#e0a100', high: '#5b5bf0', low: '#18a3a3', wan: '#5b5bf0', decode: '#d0508a' };
+const PHASE_NAMES = { load: 'loading', flux: 'FLUX', high: 'high', low: 'low', wan: 'Wan 5B', decode: 'decode' };
 
 // ---------- state ----------
 
@@ -106,7 +113,7 @@ const NUM_FIELDS = ['frames', 'steps', 'split', 'cfg', 'shift', 'loraStrength', 
 function defaults() {
   return { size: 'auto', frames: 49, ...FAST, loraStrength: 1, fps: 16, fluxSteps: 4, lora: true,
     seed: randomSeed(), seedLock: false, negative: WAN_NEGATIVE, imagePrompt: '', sweep: '', sweepValues: '',
-    prompts: { i2v: '', t2v: '', chain: '', t2i: '' }, sizes: {} };
+    prompts: { i2v: '', t2v: '', chain: '', t2i: '' }, sizes: {}, wan: null };
 }
 let form = Object.assign(defaults(), store.get('form', {}));
 
@@ -114,8 +121,20 @@ function randomSeed() { return Math.floor(Math.random() * 2 ** 40); }
 
 // ---------- form ----------
 
+// Wan 5B's VAE and patches shrink frames 32×: sizes must be multiples of 32 (so 704, not 720).
+const VIDEO_SIZES_5B = [
+  ['auto', 'Match start image (480p)'],
+  ['832x480', '832×480 · 480p landscape'],
+  ['480x832', '480×832 · 480p portrait'],
+  ['640x640', '640×640 · square'],
+  ['1280x704', '1280×704 · 720p landscape (slow)'],
+  ['704x1280', '704×1280 · 720p portrait (slow)'],
+];
+// On a 36 GB M5 Max, 49 frames: 480p ~2.5 min; 720p ~9 min and close to running out of memory.
+
 function fillSizes() {
-  const list = mode === 't2i' ? IMAGE_SIZES : VIDEO_SIZES.filter(([v]) => v !== 'auto' || mode === 'i2v');
+  const video = form.wan === '5b' ? VIDEO_SIZES_5B : VIDEO_SIZES;
+  const list = mode === 't2i' ? IMAGE_SIZES : video.filter(([v]) => v !== 'auto' || mode === 'i2v');
   $('size').innerHTML = list.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
   const want = form.sizes[mode] || list[0][0];
   $('size').value = list.some(([v]) => v === want) ? want : list[0][0];
@@ -125,7 +144,12 @@ function applyMode() {
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
   const m = MODES[mode];
   const video = mode !== 't2i';
-  $('modeNote').textContent = m.note;
+  $('modeNote').textContent = m.note.replace('Wan 2.2 14B', WAN_NAMES[form.wan] || 'Wan 2.2');
+  const w5 = form.wan === '5b';
+  $('loraHead').hidden = w5;
+  $('loraHead').nextElementSibling.hidden = w5;
+  $('splitField').hidden = w5;
+  $('loraStrengthField').hidden = w5;
   $('promptLabel').textContent = m.promptLabel;
   $('promptHelp').textContent = m.help;
   $('prompt').value = form.prompts[mode] || '';
@@ -156,6 +180,7 @@ function applyMode() {
 function loadForm() {
   for (const k of NUM_FIELDS) $(k).value = form[k];
   $('lora').checked = form.lora;
+  $('wan').value = form.wan || '14b';
   $('seedLock').checked = form.seedLock;
   $('negative').value = form.negative;
   $('imagePrompt').value = form.imagePrompt;
@@ -167,6 +192,7 @@ function loadForm() {
 function readForm() {
   for (const k of NUM_FIELDS) form[k] = Number($(k).value);
   form.lora = $('lora').checked;
+  form.wan = $('wan').value;
   form.seedLock = $('seedLock').checked;
   form.negative = $('negative').value;
   form.imagePrompt = $('imagePrompt').value;
@@ -205,7 +231,9 @@ function missingFor(m, lora = $('lora').checked) {
   if (!available) return [];
   const miss = [];
   const need = (set, name) => { if (!set.has(name)) miss.push(name); };
-  if (m === 'i2v' || m === 't2v' || m === 'chain') {
+  if ((m === 'i2v' || m === 't2v' || m === 'chain') && form.wan === '5b') {
+    need(available.unets, MODELS.w5b.unet);
+  } else if (m === 'i2v' || m === 't2v' || m === 'chain') {
     const w = MODELS[m === 't2v' ? 't2v' : 'i2v'];
     need(available.unets, w.high); need(available.unets, w.low);
     if (lora) { need(available.loras, w.loraHigh); need(available.loras, w.loraLow); }
@@ -219,7 +247,7 @@ function updateAvailability() {
   const miss = missingFor(mode);
   $('go').disabled = miss.length > 0;
   $('formErr').textContent = miss.length
-    ? (mode === 't2v' ? 'The text-to-video models are not on the PC yet (they may still be downloading). Missing:\n' : 'Missing on the PC:\n') + miss.join('\n')
+    ? (mode === 't2v' ? 'The text-to-video models are not in ComfyUI yet (they may still be downloading). Missing:\n' : 'Missing in ComfyUI:\n') + miss.join('\n')
     : '';
 }
 
@@ -230,6 +258,7 @@ const node = (class_type, inputs) => ({ class_type, inputs });
 function videoSize(p) {
   if (p.size !== 'auto') return p.size.split('x').map(Number);
   const r = p.imageAspect || 16 / 9;
+  if (p.wan === '5b') return r > 1.25 ? [832, 480] : r < 0.8 ? [480, 832] : [640, 640];
   return r > 1.25 ? [832, 480] : r < 0.8 ? [480, 832] : [640, 640];
 }
 
@@ -252,6 +281,7 @@ function buildWorkflow(p) {
     return g;
   }
   const [w, h] = videoSize(p);
+  if (p.wan === '5b') return wan5bNodes(g, p, w, h);
   const m = MODELS[p.mode === 't2v' ? 't2v' : 'i2v'];
   g.unet_high = node('UNETLoader', { unet_name: m.high, weight_dtype: 'default' });
   g.unet_low = node('UNETLoader', { unet_name: m.low, weight_dtype: 'default' });
@@ -299,11 +329,40 @@ function buildWorkflow(p) {
   return g;
 }
 
+// Wan 2.2 TI2V 5B, as in ComfyUI's own template: one model and one sampler; the start image
+// (if any) goes into the latent instead of through a separate image-to-video node.
+function wan5bNodes(g, p, w, h) {
+  g.unet = node('UNETLoader', { unet_name: MODELS.w5b.unet, weight_dtype: 'default' });
+  g.ms = node('ModelSamplingSD3', { shift: p.shift, model: ['unet', 0] });
+  g.clip = node('CLIPLoader', { clip_name: MODELS.textEncoder, type: 'wan', device: 'default' });
+  g.pos = node('CLIPTextEncode', { text: p.prompt, clip: ['clip', 0] });
+  g.neg = node('CLIPTextEncode', { text: p.negative, clip: ['clip', 0] });
+  g.vae = node('VAELoader', { vae_name: MODELS.w5b.vae });
+  const latent = { vae: ['vae', 0], width: w, height: h, length: p.frames, batch_size: 1 };
+  if (p.mode === 'chain') {
+    fluxNodes(g, p, w, h, p.imagePrompt || p.prompt);
+    g.first = node('SaveImage', { images: ['fdecode', 0], filename_prefix: 'studio/first' });
+    latent.start_image = ['fdecode', 0];
+  } else if (p.mode === 'i2v') {
+    g.start = node('LoadImage', { image: p.startImage || '(uploaded when you press Generate)' });
+    latent.start_image = ['start', 0];
+  }
+  g.latent = node('Wan22ImageToVideoLatent', latent);
+  g.sample = node('KSampler', { seed: p.seed, steps: p.steps, cfg: p.cfg, sampler_name: 'uni_pc', scheduler: 'simple', denoise: 1,
+    model: ['ms', 0], positive: ['pos', 0], negative: ['neg', 0], latent_image: ['latent', 0] });
+  g.decode = node('VAEDecode', { samples: ['sample', 0], vae: ['vae', 0] });
+  g.video = node('CreateVideo', { images: ['decode', 0], fps: p.fps });
+  g.out = node('SaveVideo', { video: ['video', 0], filename_prefix: 'studio/video', format: 'mp4', codec: 'h264' });
+  return g;
+}
+
 // The settings of one run, as stored with it.
 function paramsFromForm() {
   readForm();
   const p = { mode, prompt: form.prompts[mode].trim(), size: form.sizes[mode] };
-  if (mode !== 't2i') Object.assign(p, { frames: normFrames(form.frames), fps: form.fps, lora: form.lora, loraStrength: form.loraStrength,
+  if (mode !== 't2i' && form.wan === '5b') Object.assign(p, { wan: '5b', frames: normFrames(form.frames), fps: form.fps,
+    steps: form.steps, cfg: form.cfg, shift: form.shift, negative: form.negative });
+  else if (mode !== 't2i') Object.assign(p, { wan: '14b', frames: normFrames(form.frames), fps: form.fps, lora: form.lora, loraStrength: form.loraStrength,
     steps: form.steps, split: form.split, cfg: form.cfg, shift: form.shift, negative: form.negative });
   if (mode === 'chain' || mode === 't2i') p.fluxSteps = form.fluxSteps;
   if (mode === 'chain') p.imagePrompt = form.imagePrompt.trim();
@@ -399,8 +458,8 @@ async function generate() {
 // (it does that between jobs, so a running one isn't disturbed).
 const FAMILIES = { i2v: ['wan-i2v'], t2v: ['wan-t2v'], chain: ['flux', 'wan-i2v'], t2i: ['flux'] };
 let lastFamilies = null;
-async function freeIfSwitching(m) {
-  const need = FAMILIES[m];
+async function freeIfSwitching(m, wan) {
+  const need = wan === '5b' ? FAMILIES[m].map((f) => (f.startsWith('wan') ? 'wan-5b' : f)) : FAMILIES[m];
   if (lastFamilies && need.every((f) => lastFamilies.includes(f))) return;
   lastFamilies = need;
   await fetch('comfy/free', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -409,7 +468,7 @@ async function freeIfSwitching(m) {
 
 async function queue(p) {
   const workflow = buildWorkflow(p);
-  await freeIfSwitching(p.mode);
+  await freeIfSwitching(p.mode, p.wan);
   const r = await fetch('comfy/prompt', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ prompt: workflow, client_id: clientId }) });
   const j = await r.json().catch(() => ({}));
@@ -546,12 +605,12 @@ function onEvent(type, d) {
 // timing turns node times into phases: loading, FLUX, high expert, low expert, decode. Time a
 // sampler spends before its first step is moving weights onto the GPU, so it counts as loading.
 function timing(job) {
-  const ph = { load: 0, flux: 0, high: 0, low: 0, decode: 0 };
+  const ph = { load: 0, flux: 0, high: 0, low: 0, wan: 0, decode: 0 };
   const per = {};
   for (const [id, n] of Object.entries(job.nodes)) {
     if (!n.start || !n.end) continue;
     const dur = n.end - n.start;
-    const samplePhase = { sample_high: 'high', sample_low: 'low', fsample: 'flux' }[id];
+    const samplePhase = { sample_high: 'high', sample_low: 'low', sample: 'wan', fsample: 'flux' }[id];
     if (samplePhase) {
       const pre = n.firstStep ? n.firstStep - n.start : 0;
       ph.load += pre; ph[samplePhase] += dur - pre;
@@ -646,11 +705,13 @@ function runTags(r) {
   t.push(['size', `${w}×${h}`]);
   if (p.mode !== 't2i') {
     t.push(['frames', `${p.frames}f · ${(p.frames / p.fps).toFixed(1)}s`]);
+    const w5 = p.wan === '5b';
+    t.push(['wan', w5 ? 'Wan 5B' : 'Wan 14B']);
     t.push(['steps', `${p.steps} steps`]);
-    t.push(['split', `switch @${p.split}`]);
+    if (!w5) t.push(['split', `switch @${p.split}`]);
     t.push(['cfg', `cfg ${p.cfg}`]);
     t.push(['shift', `shift ${p.shift}`]);
-    t.push(['loraStrength', p.lora ? `LoRA ${p.loraStrength}` : 'no LoRA']);
+    if (!w5) t.push(['loraStrength', p.lora ? `LoRA ${p.loraStrength}` : 'no LoRA']);
   }
   if (p.fluxSteps) t.push(['fluxSteps', `FLUX ${p.fluxSteps} steps`]);
   t.push(['seed', `seed ${p.seed}`]);
@@ -723,6 +784,7 @@ async function reuse(r, switchMode = true) {
   if (switchMode) mode = r.mode;
   for (const k of ['frames', 'steps', 'split', 'cfg', 'shift', 'loraStrength', 'fps', 'fluxSteps', 'seed']) if (p[k] != null) form[k] = p[k];
   if (p.lora != null) form.lora = p.lora;
+  if (r.mode !== 't2i') form.wan = p.wan || '14b'; // runs from before the choice were 14B
   if (p.negative != null) form.negative = p.negative;
   if (p.imagePrompt != null) form.imagePrompt = p.imagePrompt;
   form.prompts[mode] = p.prompt || '';
@@ -776,7 +838,7 @@ function showWorkflow(wf, title) {
 function openCompare() {
   const list = runs.filter((r) => selected.has(r.id));
   // Show only the settings that differ between the picked runs.
-  const keys = ['mode', 'prompt', 'imagePrompt', 'size', 'frames', 'fps', 'steps', 'split', 'cfg', 'shift', 'lora', 'loraStrength', 'fluxSteps', 'seed'];
+  const keys = ['mode', 'wan', 'prompt', 'imagePrompt', 'size', 'frames', 'fps', 'steps', 'split', 'cfg', 'shift', 'lora', 'loraStrength', 'fluxSteps', 'seed'];
   const differ = keys.filter((k) => new Set(list.map((r) => JSON.stringify(r.params?.[k]))).size > 1);
   $('cmpGrid').innerHTML = list.map((r) => {
     const f = mainFile(r);
@@ -809,6 +871,12 @@ async function pollStatus() {
     try {
       const st = await (await fetch('comfy/system_stats')).json();
       const d = st.devices?.[0];
+      if (d && form.wan == null) {
+        // First run on this machine: pick the video model that fits its memory.
+        form.wan = d.vram_total < WAN14B_MIN_MEMORY ? '5b' : '14b';
+        for (const [k, v] of Object.entries(form.wan === '5b' ? W5B : { ...FAST, fps: 16 })) form[k] = v;
+        loadForm(); applyMode(); readForm();
+      }
       if (d) {
         const used = d.vram_total - d.vram_free;
         $('vramBar').style.width = `${(used / d.vram_total * 100).toFixed(0)}%`;
@@ -854,6 +922,12 @@ function wire() {
     const d = $('lora').checked ? FAST : FULL;
     for (const [k, v] of Object.entries(d)) $(k).value = v;
     readForm(); updateAvailability();
+  });
+  $('wan').addEventListener('change', () => {
+    const w5 = $('wan').value === '5b';
+    const d = w5 ? W5B : { ...($('lora').checked ? FAST : FULL), fps: 16 };
+    for (const [k, v] of Object.entries(d)) $(k).value = v;
+    readForm(); applyMode(); updateFrames();
   });
   $('dice').addEventListener('click', () => { $('seed').value = randomSeed(); readForm(); });
   $('go').addEventListener('click', generate);
@@ -931,7 +1005,7 @@ function wire() {
     body: JSON.stringify({ unload_models: true, free_memory: true }) }).then(pollStatus));
   $('openFolder').addEventListener('click', () => fetch('api/reveal', { method: 'POST' }));
   $('quit').addEventListener('click', async () => {
-    if (jobs.size && !confirm('Runs are still queued. Their results will stay on the PC but not be saved here. Quit anyway?')) return;
+    if (jobs.size && !confirm('Runs are still queued. Their results will stay in the ComfyUI output folder but not be saved here. Quit anyway?')) return;
     await fetch('api/quit', { method: 'POST' }).catch(() => { });
     document.body.innerHTML = '<p class="empty">HomeLLM Studio stopped. You can close this window.</p>';
     window.close();

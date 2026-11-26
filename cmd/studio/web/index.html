@@ -10,7 +10,7 @@
 <header>
   <div class="brand">HomeLLM <b>Studio</b></div>
   <div class="stat" id="conn"><span class="dot"></span><span id="connText">connecting…</span></div>
-  <div class="stat" title="GPU memory in use on the home PC">
+  <div class="stat" title="GPU memory in use where ComfyUI runs">
     GPU <div class="meter"><div id="vramBar"></div></div><span id="vramText">–</span>
   </div>
   <div class="stat" id="llmStat" title="Ollama models loaded on the GPU">LLM <span id="llmText">–</span></div>
@@ -70,19 +70,26 @@
       <input type="range" id="frames" min="17" max="121" step="4">
     </div>
   </div>
-  <small class="hint" id="sizeHelp">480p is Wan's fast size. 720p looks sharper but takes about 3× as long and may not fit 12 GB at long lengths.</small>
+  <small class="hint" id="sizeHelp">480p is the fast size. 720p looks sharper but takes about 3× as long and needs more memory at long lengths.</small>
 
   <div class="group" id="videoGroup">
-    <div class="groupHead">
+    <div class="field" id="wanField">
+      <label for="wan">Video model</label>
+      <select id="wan">
+        <option value="14b">Wan 2.2 14B · two experts, best (needs ~48 GB)</option>
+        <option value="5b">Wan 2.2 5B · one model, 24 fps (fits 32 GB)</option>
+      </select>
+    </div>
+    <div class="groupHead" id="loraHead">
       <label class="switch"><input type="checkbox" id="lora"> <span>Speed LoRA (lightx2v 4-step)</span></label>
     </div>
     <small>A distilled LoRA that lets Wan finish in 4 steps at CFG 1 instead of ~20 steps at CFG 3.5: about 10× faster, a little less motion and detail. Turning it off resets steps/CFG/shift to Wan's own defaults.</small>
     <div class="grid">
       <div class="field"><label for="steps">Steps</label><input type="number" id="steps" min="1" max="60"></div>
-      <div class="field"><label for="split">Switch at step</label><input type="number" id="split" min="0" max="60"></div>
+      <div class="field" id="splitField"><label for="split">Switch at step</label><input type="number" id="split" min="0" max="60"></div>
       <div class="field"><label for="cfg">CFG</label><input type="number" id="cfg" min="1" max="10" step="0.5"></div>
       <div class="field"><label for="shift">Shift</label><input type="number" id="shift" min="1" max="20" step="0.5"></div>
-      <div class="field"><label for="loraStrength">LoRA strength</label><input type="number" id="loraStrength" min="0" max="2" step="0.1"></div>
+      <div class="field" id="loraStrengthField"><label for="loraStrength">LoRA strength</label><input type="number" id="loraStrength" min="0" max="2" step="0.1"></div>
       <div class="field"><label for="fps">FPS</label><input type="number" id="fps" min="8" max="30"></div>
     </div>
     <details class="explain">
@@ -92,7 +99,7 @@
         <dt>Switch at step</dt><dd>Wan 2.2 14B is two models. The <b>high-noise</b> expert does the first steps (layout and motion), the <b>low-noise</b> expert the rest (detail). Switching later gives more motion planning, earlier gives more detail.</dd>
         <dt>CFG</dt><dd>How hard the prompt is followed versus the negative prompt. 1 means the negative prompt is skipped (and each step is twice as fast).</dd>
         <dt>Shift</dt><dd>Moves the noise schedule. Higher spends more of the steps on big structure and motion, lower on fine detail.</dd>
-        <dt>FPS</dt><dd>Only playback speed: Wan is trained at 16 fps. Length in seconds = frames ÷ fps.</dd>
+        <dt>FPS</dt><dd>Only playback speed: Wan 14B is trained at 16 fps, Wan 5B at 24. Length in seconds = frames ÷ fps.</dd>
       </dl>
     </details>
   </div>

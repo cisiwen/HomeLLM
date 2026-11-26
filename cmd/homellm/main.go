@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -97,6 +98,10 @@ func main() {
 		controlAddr   = flag.String("control", defaultControlAddr, "localhost address `homellm pair` uses to reach this server (empty = off)")
 		logFile       = flag.String("log", "", "append all output to this file instead of the console (for running as a service)")
 		startOllama   = flag.Bool("start-ollama", true, "start `ollama serve` if -llm-url is a local Ollama that isn't running")
+		comfyDir      = flag.String("comfy-dir", "", "a ComfyUI install on this machine to start (and keep running) when -comfy-url isn't answering")
+		comfyArgs     = flag.String("comfy-args", "", "extra ComfyUI command-line flags, space-separated (with -comfy-dir)")
+		studioBin     = flag.String("studio", "", "the homellm-studio program, to run (and keep running) for the studio web app")
+		studioAddr    = flag.String("studio-addr", "127.0.0.1:8777", "where Studio listens (with -studio)")
 		configFile    = flag.String("config", "", "settings file (JSON; keys are these flag names); default "+defaultConfigPath()+" if it exists")
 	)
 	var appSpecs multiFlag
@@ -108,6 +113,9 @@ func main() {
 	}
 	if err := applyConfig(flag.CommandLine, cfgPath, *configFile != ""); err != nil {
 		fatal("reading settings", err)
+	}
+	if *studioBin != "" && !hasApp(appSpecs, "studio") {
+		appSpecs = append(appSpecs, "studio=http://"+*studioAddr)
 	}
 	apps, err := home.ParseApps(appSpecs)
 	if err != nil {
@@ -243,6 +251,17 @@ func main() {
 		go home.KeepOllamaRunning(ctx, *llmURL)
 	}
 
+	if *comfyDir != "" {
+		go home.KeepComfyUIRunning(ctx, *comfyURL, *comfyDir, helperLog("comfyui.log"), strings.Fields(*comfyArgs))
+	}
+	if *studioBin != "" {
+		control := ""
+		if *controlAddr != "" {
+			control = "http://" + *controlAddr
+		}
+		go home.KeepStudioRunning(ctx, *studioBin, *studioAddr, *comfyURL, *llmURL, control, helperLog("studio.log"))
+	}
+
 	if *controlAddr != "" {
 		desk = newPairDesk(agent.NewPairingQR, agent.NewPairingCode)
 		go desk.serve(ctx, *controlAddr)
@@ -354,6 +373,27 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 func fatal(msg string, err error) {
 	slog.Error(msg, "err", err)
 	os.Exit(1)
+}
+
+func hasApp(specs []string, name string) bool {
+	for _, s := range specs {
+		if strings.HasPrefix(s, name+"=") {
+			return true
+		}
+	}
+	return false
+}
+
+// helperLog opens a log file in HomeLLM's folder for a program it runs (nil if it can't).
+func helperLog(name string) io.Writer {
+	if err := os.MkdirAll(appDir(), 0o755); err != nil {
+		return nil
+	}
+	f, err := os.OpenFile(filepath.Join(appDir(), name), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return nil
+	}
+	return f
 }
 
 // multiFlag collects a repeatable string flag.

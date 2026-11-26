@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // launchdService is a per-user launchd agent: it starts when the user logs in and launchd
@@ -84,7 +85,15 @@ func (s launchdService) start() error {
 }
 
 func (s launchdService) stop() error {
-	return run("launchctl", "bootout", s.domain()+"/"+launchdLabel)
+	if err := run("launchctl", "bootout", s.domain()+"/"+launchdLabel); err != nil {
+		return err
+	}
+	// bootout returns before the job is gone; a start (restart) right away would find it
+	// still there, kickstart it and lose it.
+	for i := 0; i < 50 && exec.Command("launchctl", "print", s.domain()+"/"+launchdLabel).Run() == nil; i++ {
+		time.Sleep(200 * time.Millisecond)
+	}
+	return nil
 }
 
 func (s launchdService) status() (string, error) {

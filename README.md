@@ -257,9 +257,40 @@ homellm service status       # also: start, stop, restart, uninstall
 The identity (device key and secret) stays in `~/.homellm`; copying that folder to a new machine
 keeps every pairing. If Ollama isn't running when HomeLLM starts (a service runs before anyone
 logs in, and Ollama normally starts with its app at login), HomeLLM starts `ollama serve`
-itself and keeps it running (`-start-ollama=false` to turn that off). Pictures, video and
-restyle need ComfyUI, set up separately for now (`deploy/install-comfyui-windows.ps1` on
-Windows with NVIDIA).
+itself and keeps it running (`-start-ollama=false` to turn that off).
+
+### Pictures, video and Studio (ComfyUI)
+
+On macOS (Apple silicon, Metal) or Linux (NVIDIA), one script installs ComfyUI into HomeLLM's
+folder, with its own Python via [uv](https://docs.astral.sh/uv/), and downloads the models
+Studio and the phone app use from Comfy-Org's repackages on Hugging Face:
+
+```bash
+sh deploy/install-comfyui-unix.sh            # wan14b + flux (86 GB); on a Mac: wan5b flux
+cp homellm-studio "<HomeLLM folder>/"        # next to homellm, so init finds it
+homellm init -force && homellm service restart
+```
+
+| Set | Files | Size |
+|---|---|---|
+| `wan14b` | Wan 2.2 14B image- and text-to-video (fp8, high + low noise), the lightx2v 4-step LoRAs, umt5 text encoder, VAE | 69 GB |
+| `flux` | FLUX.1 schnell (fp8): text-to-image, and first frames for the chain mode | 17 GB |
+| `wan5b` | Wan 2.2 5B text/image-to-video (one model) and its VAE: for machines under ~48 GB | 11 GB |
+
+Below about 48 GB of memory (a 36 GB Mac, say) the two Wan 14B experts don't fit together:
+on a Mac, where the GPU shares main memory, that swaps the whole machine to death. Use `wan5b`
+there; Studio picks the video model by the machine's memory (Video model, under the video
+settings). On a 36 GB M5 Max a 2 s clip takes about 2.5 min at 480p and 9 min at 720p; a FLUX
+picture about 45 s. On a Mac HomeLLM also starts ComfyUI with fp8 weights kept compact
+(`comfy-args`: `--fp8_e4m3fn-unet --fp8_e4m3fn-text-enc`, about 5× faster there) and caps
+PyTorch's Metal memory at the recommended limit, so a job too big fails instead of swapping.
+
+With `comfy-dir` set (init does it when ComfyUI is there), HomeLLM starts ComfyUI whenever it
+isn't answering on `-comfy-url` and restarts it if it exits; with `studio` set it does the same
+for Studio on `-studio-addr` and offers it to paired browsers as the `studio` app
+(homellm.eiuoo.com/studio/). Their logs are `comfyui.log` and `studio.log` in HomeLLM's folder.
+On Windows with NVIDIA, ComfyUI portable and `deploy/install-comfyui-windows.ps1` still work, or
+point `comfy-dir` at the portable folder.
 
 ## Running on Windows as a background service
 
