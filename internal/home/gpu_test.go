@@ -70,3 +70,52 @@ func TestGPUArbiterWaitHonoursCancel(t *testing.T) {
 		t.Fatal("acquire succeeded despite the other mode holding the GPU")
 	}
 }
+
+func TestGPUArbiterFreesWhenIdle(t *testing.T) {
+	var mu sync.Mutex
+	var switches []string
+	frees := 0
+	g := newGPUArbiter(func(_ context.Context, mode string) error {
+		mu.Lock()
+		switches = append(switches, mode)
+		mu.Unlock()
+		return nil
+	})
+	g.freeWhenIdle(50*time.Millisecond, func(context.Context) error {
+		mu.Lock()
+		frees++
+		mu.Unlock()
+		return nil
+	})
+	count := func() int { mu.Lock(); defer mu.Unlock(); return frees }
+	ctx := context.Background()
+
+	// Jobs closer together than the idle time keep the model loaded.
+	for range 3 {
+		r, _ := g.acquire(ctx, gpuImage)
+		r()
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n := count(); n != 0 {
+		t.Fatalf("freed %d times between back-to-back jobs", n)
+	}
+	// A job running past the idle time isn't freed under it.
+	r, _ := g.acquire(ctx, gpuImage)
+	time.Sleep(120 * time.Millisecond)
+	if n := count(); n != 0 {
+		t.Fatalf("freed %d times while a job was running", n)
+	}
+	r()
+	time.Sleep(150 * time.Millisecond)
+	if n := count(); n != 1 {
+		t.Fatalf("freed %d times after going idle, want 1", n)
+	}
+	// After an idle free the next job switches again, even to the same mode.
+	r, _ = g.acquire(ctx, gpuImage)
+	r()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(switches) != 2 {
+		t.Fatalf("switches = %v, want two image switches", switches)
+	}
+}

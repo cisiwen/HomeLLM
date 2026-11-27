@@ -21,6 +21,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -91,6 +92,7 @@ func main() {
 		turnUser      = flag.String("turn-user", "", "TURN username")
 		turnPass      = flag.String("turn-pass", "", "TURN credential")
 		maxConcurrent = flag.Int("max-concurrent", 1, "generations run at once; others queue")
+		idleFree      = flag.Duration("idle-free", defaultIdleFree(), "unload picture/video models after this long unused (0 = keep them loaded)")
 		contextTokens = flag.Int("context", 4096, "the model's context size in tokens (Ollama's default is 4096); older messages are dropped to fit, 0 = never")
 		autoApprove   = flag.Bool("auto-approve", false, "approve every pairing without asking (testing only)")
 		pairAtStart   = flag.Bool("pair", false, "print a pairing QR as soon as signalling connects")
@@ -235,6 +237,7 @@ func main() {
 		Music:           musicBackend,
 		Mixer:           mixer,
 		MaxConcurrent:   *maxConcurrent,
+		IdleFree:        *idleFree,
 		ContextTokens:   *contextTokens,
 		Approve: func(ctx context.Context, userID string) bool {
 			if *autoApprove {
@@ -406,3 +409,12 @@ type multiFlag []string
 
 func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+
+// defaultIdleFree: on a Mac the GPU's memory is the computer's memory, shared with every other
+// app, so don't leave a 15 GB picture model loaded for nobody. A PC's graphics card has its own.
+func defaultIdleFree() time.Duration {
+	if runtime.GOOS == "darwin" {
+		return 3 * time.Minute
+	}
+	return 0
+}

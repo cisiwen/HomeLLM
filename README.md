@@ -158,6 +158,11 @@ the chat can make pictures and videos.
 > **Mac users:** use `wan5b`, not `wan14b`. The larger Wan 14B models need about 34 GB at once,
 > and on a Mac, where the GPU shares the computer's memory, that freezes the whole machine.
 > Studio chooses the right model for your memory automatically.
+>
+> The chat model, the picture/video models and the dubbing studio all share the Mac's memory.
+> HomeLLM unloads picture models after 3 minutes unused (`idle-free`) and swaps them with the
+> chat model, but a big chat model (e.g. a 31B one, 18 GB) plus Kontext (15 GB) plus a dubbing
+> job is more than 36 GB. Run one heavy job at a time, or pick a smaller chat model.
 
 On Windows, install [ComfyUI portable](https://github.com/Comfy-Org/ComfyUI/releases) and the
 models by hand, then add `"comfy-dir": "<path to ComfyUI_windows_portable>"` to `config.json`
@@ -189,6 +194,7 @@ running: that starts a second copy, which knocks the first off for a moment.
 | `restyle` | `comfyui` to restyle photos (needs the `kontext` models) |
 | `files-dir` | The one folder the chat can read and write (`init` makes `~/HomeLLM Files`); remove it to turn file access off |
 | `comfy-dir` | Where ComfyUI is installed |
+| `idle-free` | Unload picture/video models after this long unused (Mac default `3m`; `0` keeps them) |
 | `studio` | Where `homellm-studio` is, to run Studio |
 
 `homellm -h` lists every setting (the names are the same as the command-line flags).

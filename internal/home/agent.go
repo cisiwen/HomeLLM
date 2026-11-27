@@ -56,6 +56,11 @@ type Config struct {
 	Mixer *Mixer
 	// MaxConcurrent is how many generations run at once across all phones; others queue.
 	MaxConcurrent int
+	// IdleFree, when > 0, unloads the picture/video/sound models once nothing has used them for
+	// this long. On a Mac the GPU shares main memory with every other app (Studio, the dubbing
+	// studio, the chat model), and ComfyUI otherwise keeps a model (15 GB for Kontext) loaded
+	// until HomeLLM's next chat. The chat model is left to Ollama's own keep-alive.
+	IdleFree time.Duration
 	// ContextTokens is the model's context size. Requests drop their oldest messages to fit,
 	// leaving room for the reply. 0 disables trimming.
 	ContextTokens int
@@ -115,6 +120,7 @@ func NewAgent(cfg Config, id *Identity) *Agent {
 		imageSlots: make(chan struct{}, 1), sessions: map[string]*session{}, held: map[string][]heldClip{},
 		pairCodes: map[string]pairCode{}}
 	a.gpu = newGPUArbiter(a.freeGPUFor)
+	a.gpu.freeWhenIdle(cfg.IdleFree, func(ctx context.Context) error { return a.freeGPUFor(ctx, gpuLLM) })
 	return a
 }
 

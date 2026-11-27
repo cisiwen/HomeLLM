@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"time"
 )
 
 // GPU modes: which kind of model currently owns the GPU.
@@ -29,10 +30,42 @@ type gpuArbiter struct {
 	// switching is held for the duration of a mode switch, so same-mode jobs that arrive
 	// meanwhile wait for the old model to be gone instead of loading alongside it.
 	switching sync.Mutex
+
+	// idle > 0: once no job has used the GPU for this long, idleFree runs and the mode resets,
+	// so a model isn't kept loaded for nobody (see Config.IdleFree). gen tells a timer whether
+	// a job came and went since it was set.
+	idle     time.Duration
+	idleFree func(ctx context.Context) error
+	gen      uint64
 }
 
 func newGPUArbiter(switchTo func(ctx context.Context, mode string) error) *gpuArbiter {
 	return &gpuArbiter{switchTo: switchTo, changed: make(chan struct{})}
+}
+
+// freeWhenIdle makes the arbiter call free after d without any job (d <= 0: never).
+func (g *gpuArbiter) freeWhenIdle(d time.Duration, free func(ctx context.Context) error) {
+	g.idle, g.idleFree = d, free
+}
+
+func (g *gpuArbiter) idleTimeout(gen uint64) {
+	g.mu.Lock()
+	if g.active > 0 || g.gen != gen || g.mode == "" {
+		g.mu.Unlock()
+		return
+	}
+	g.mode = "" // the next job of any kind frees whatever is left before it starts
+	g.mu.Unlock()
+
+	g.switching.Lock()
+	defer g.switching.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := g.idleFree(ctx); err != nil {
+		slog.Warn("freeing idle models failed", "err", err)
+	} else {
+		slog.Info("freed idle models", "after", g.idle)
+	}
 }
 
 // acquire waits until a job of this mode may use the GPU. Call release when done.
@@ -43,6 +76,7 @@ func (g *gpuArbiter) acquire(ctx context.Context, mode string) (release func(), 
 			needSwitch := g.mode != mode
 			g.mode = mode
 			g.active++
+			g.gen++
 			g.mu.Unlock()
 
 			g.switching.Lock()
@@ -73,5 +107,9 @@ func (g *gpuArbiter) release() {
 	if g.active == 0 {
 		close(g.changed)
 		g.changed = make(chan struct{})
+		if g.idle > 0 && g.idleFree != nil {
+			gen := g.gen
+			time.AfterFunc(g.idle, func() { g.idleTimeout(gen) })
+		}
 	}
 }
