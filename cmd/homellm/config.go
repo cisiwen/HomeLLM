@@ -8,10 +8,12 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/wweng/homellm/internal/home"
@@ -188,4 +190,34 @@ func comfyInstalled(dir string) bool {
 func isFile(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && !fi.IsDir()
+}
+
+// wan14bMinMemory: the two Wan 14B experts plus the text encoder are ~34 GB. On a Mac, where
+// the GPU shares main memory, less than this swaps for ~18 minutes and gives black frames.
+const wan14bMinMemory = 48 << 30
+
+// pickWan chooses the chat's image-to-video model: Wan 14B, unless this is a Mac too small for
+// it or only the 5B model is installed in comfyDir (an empty comfyDir means "don't know").
+func pickWan(comfyDir string) home.WanVideo {
+	have := func(name string) bool {
+		return comfyDir == "" || isFile(filepath.Join(comfyDir, "models", "diffusion_models", name))
+	}
+	small := have(home.DefaultWan5B.Single)
+	if !small {
+		return home.DefaultWanVideo
+	}
+	if !have(home.DefaultWanVideo.HighModel) || (runtime.GOOS == "darwin" && macMemory() < wan14bMinMemory) {
+		return home.DefaultWan5B
+	}
+	return home.DefaultWanVideo
+}
+
+// macMemory is the Mac's physical memory in bytes (0 if unknown).
+func macMemory() uint64 {
+	out, err := exec.Command("sysctl", "-n", "hw.memsize").Output()
+	if err != nil {
+		return 0
+	}
+	n, _ := strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64)
+	return n
 }

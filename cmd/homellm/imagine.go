@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -97,7 +98,8 @@ func runAnimateCheck(args []string) {
 	fs := flag.NewFlagSet("animate", flag.ExitOnError)
 	comfyURL := fs.String("comfy-url", "http://127.0.0.1:8188", "base URL of the ComfyUI server")
 	imagePath := fs.String("image", "", "start image (JPEG or PNG)")
-	frames := fs.Int("frames", 81, "frames at 16 fps (4n+1; 81 = about 5 s)")
+	comfyDir := fs.String("comfy-dir", filepath.Join(appDir(), "ComfyUI"), "the ComfyUI install, to see which Wan models it has")
+	frames := fs.Int("frames", 81, "frames (4n+1; 81 = about 5 s at Wan 14B's 16 fps, 3.4 s at 5B's 24)")
 	seed := fs.Int64("seed", 1, "seed")
 	out := fs.String("out", "homellm-animate.mp4", "where to save the clip")
 	fs.Parse(args)
@@ -115,10 +117,9 @@ func runAnimateCheck(args []string) {
 		mime = "image/png"
 	}
 	img := home.Image{MIME: mime, Data: data}
-	req := home.VideoRequest{Image: img, Prompt: prompt, Frames: home.NormalizeFrames(*frames), FPS: 16, Seed: *seed}
+	c := &home.ComfyUI{BaseURL: *comfyURL, Video: pickWan(*comfyDir)}
+	req := home.VideoRequest{Image: img, Prompt: prompt, Frames: home.NormalizeFrames(*frames), FPS: c.FPS(), Seed: *seed}
 	req.Width, req.Height = home.VideoSize(img)
-
-	c := &home.ComfyUI{BaseURL: *comfyURL}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	start := time.Now()

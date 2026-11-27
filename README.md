@@ -157,7 +157,8 @@ the chat can make pictures and videos.
 
 > **Mac users:** use `wan5b`, not `wan14b`. The larger Wan 14B models need about 34 GB at once,
 > and on a Mac, where the GPU shares the computer's memory, that freezes the whole machine.
-> Studio chooses the right model for your memory automatically.
+> Studio and the chat choose the right model for your memory automatically (the chat uses
+> Wan 5B on a Mac with less than 48 GB; its clips are 24 fps, so 81 frames is about 3.4 s).
 >
 > The chat model, the picture/video models and the dubbing studio all share the Mac's memory.
 > HomeLLM unloads picture models after 3 minutes unused (`idle-free`) and swaps them with the

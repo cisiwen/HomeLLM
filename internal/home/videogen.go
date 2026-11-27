@@ -79,6 +79,26 @@ type WanVideo struct {
 	HighLoRA, LowLoRA   string
 	TextEncoder, VAE    string
 	Steps               int // 4 with the lightx2v LoRAs; the first half runs on HighModel
+	// Single, when set, is Wan 2.2 TI2V 5B instead of the two 14B experts: one model (with
+	// SingleVAE) and ComfyUI's own 5B template, 24 fps. It's for machines too small for 14B: on a
+	// 36 GB Mac the experts swap for ~18 minutes and come out as black frames.
+	Single, SingleVAE string
+}
+
+// DefaultWan5B is Wan 2.2 TI2V 5B (install-comfyui-unix.sh wan5b).
+var DefaultWan5B = WanVideo{
+	Single:      "wan2.2_ti2v_5B_fp16.safetensors",
+	SingleVAE:   "wan2.2_vae.safetensors",
+	TextEncoder: "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+	Steps:       20,
+}
+
+// FPS is the frame rate the model is trained at: 24 for 5B, 16 for 14B.
+func (w WanVideo) FPS() int {
+	if w.Single != "" {
+		return 24
+	}
+	return videoFPS
 }
 
 // DefaultWanVideo names Comfy-Org's Wan 2.2 repackaged files.
@@ -97,6 +117,38 @@ var DefaultWanVideo = WanVideo{
 const wanNegative = "色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，整体发灰，最差质量，低质量，" +
 	"JPEG压缩残留，丑陋的，残缺的，多余的手指，画得不好的手部，画得不好的脸部，畸形的，毁容的，形态畸形的肢体，" +
 	"手指融合，静止不动的画面，杂乱的背景，三条腿，背景人很多，倒着走"
+
+// wan5bWorkflow is ComfyUI's Wan 2.2 TI2V 5B template: one model and one sampler, with the start
+// image put into the latent.
+func (w WanVideo) wan5bWorkflow(req VideoRequest, uploaded string) map[string]any {
+	steps := w.Steps
+	if steps <= 0 {
+		steps = 20
+	}
+	node := func(class string, inputs map[string]any) map[string]any {
+		return map[string]any{"class_type": class, "inputs": inputs}
+	}
+	return map[string]any{
+		"unet":  node("UNETLoader", map[string]any{"unet_name": w.Single, "weight_dtype": "default"}),
+		"ms":    node("ModelSamplingSD3", map[string]any{"shift": 8.0, "model": []any{"unet", 0}}),
+		"clip":  node("CLIPLoader", map[string]any{"clip_name": w.TextEncoder, "type": "wan", "device": "default"}),
+		"pos":   node("CLIPTextEncode", map[string]any{"text": req.Prompt, "clip": []any{"clip", 0}}),
+		"neg":   node("CLIPTextEncode", map[string]any{"text": wanNegative, "clip": []any{"clip", 0}}),
+		"vae":   node("VAELoader", map[string]any{"vae_name": w.SingleVAE}),
+		"start": node("LoadImage", map[string]any{"image": uploaded}),
+		"latent": node("Wan22ImageToVideoLatent", map[string]any{
+			"vae": []any{"vae", 0}, "start_image": []any{"start", 0},
+			"width": req.Width, "height": req.Height, "length": req.Frames, "batch_size": 1,
+		}),
+		"sample": node("KSampler", map[string]any{
+			"seed": req.Seed, "steps": steps, "cfg": 5.0, "sampler_name": "uni_pc", "scheduler": "simple", "denoise": 1.0,
+			"model": []any{"ms", 0}, "positive": []any{"pos", 0}, "negative": []any{"neg", 0}, "latent_image": []any{"latent", 0},
+		}),
+		"decode": node("VAEDecode", map[string]any{"samples": []any{"sample", 0}, "vae": []any{"vae", 0}}),
+		"video":  node("CreateVideo", map[string]any{"images": []any{"decode", 0}, "fps": float64(req.FPS)}),
+		"out":    node("SaveVideo", map[string]any{"video": []any{"video", 0}, "filename_prefix": "homellm/video", "format": "mp4", "codec": "h264"}),
+	}
+}
 
 // videoWorkflow is ComfyUI's Wan 2.2 14B image-to-video template with the lightx2v LoRAs:
 // the high-noise expert does steps [0, split), the low-noise one [split, steps).
@@ -144,13 +196,21 @@ func (w WanVideo) videoWorkflow(req VideoRequest, uploaded string) map[string]an
 // Animate runs Wan 2.2 image-to-video on ComfyUI. Progress is reported as overall sampling
 // steps: the two experts each report their own half, so they're stitched into one count.
 func (c *ComfyUI) Animate(ctx context.Context, req VideoRequest, onProgress func(step, steps int)) (Video, error) {
-	w := c.Video
-	if w.HighModel == "" {
-		w = DefaultWanVideo
-	}
+	w := c.wan()
 	uploaded, err := c.uploadImage(ctx, req.Image)
 	if err != nil {
 		return Video{}, err
+	}
+	if w.Single != "" {
+		data, err := c.run(ctx, w.wan5bWorkflow(req, uploaded), func(node string, value, max int) {
+			if onProgress != nil && node == "sample" {
+				onProgress(value, max)
+			}
+		}, maxVideoFileBytes)
+		if err != nil {
+			return Video{}, err
+		}
+		return Video{MIME: "video/mp4", Data: data}, nil
 	}
 	steps := w.Steps
 	if steps <= 0 {
@@ -173,6 +233,16 @@ func (c *ComfyUI) Animate(ctx context.Context, req VideoRequest, onProgress func
 	}
 	return Video{MIME: "video/mp4", Data: data}, nil
 }
+
+func (c *ComfyUI) wan() WanVideo {
+	if c.Video.HighModel == "" && c.Video.Single == "" {
+		return DefaultWanVideo
+	}
+	return c.Video
+}
+
+// FPS is the frame rate of the clips Animate makes.
+func (c *ComfyUI) FPS() int { return c.wan().FPS() }
 
 // uploadImage puts the start image into ComfyUI's input folder (overwriting one fixed name,
 // so start images don't pile up there) and returns the name LoadImage should use.

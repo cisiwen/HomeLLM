@@ -181,7 +181,7 @@ func main() {
 	switch *videos {
 	case "":
 	case "comfyui":
-		videoBackend = &home.ComfyUI{BaseURL: *comfyURL, Video: home.DefaultWanVideo}
+		videoBackend = &home.ComfyUI{BaseURL: *comfyURL, Video: pickWan(*comfyDir)}
 	case "mock":
 		videoBackend = home.MockVideo{}
 	default:

@@ -635,6 +635,9 @@ func (s *session) runAnimate(ctx context.Context, m protocol.Peer) {
 		Image: img, Prompt: string(prompt[:min(len(prompt), maxPromptRunes)]),
 		Frames: NormalizeFrames(m.Frames), FPS: videoFPS, Seed: m.Seed,
 	}
+	if f, ok := videos.(interface{ FPS() int }); ok {
+		req.FPS = f.FPS() // Wan 5B is trained at 24 fps
+	}
 	req.Width, req.Height = VideoSize(img)
 	if req.Seed <= 0 {
 		req.Seed = randomSeed()
