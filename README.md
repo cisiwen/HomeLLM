@@ -12,7 +12,7 @@ What you can do with it:
 - **Chat** with a local AI model (through [Ollama](https://ollama.com)), including about photos.
 - **Work with files** in one shared folder on your computer (`~/HomeLLM Files`): ask it to
   write a document, make a small website, or read and summarise something you put there.
-- **Make pictures** from a description (FLUX).
+- **Make pictures** from a description (FLUX), or **restyle a photo** as a cartoon, a painting and so on.
 - **Turn a photo into a video**, or make a video from a description (Wan 2.2).
 - **HomeLLM Studio**: a playground for learning image-to-video and text-to-video, where every
   setting is explained and you can compare runs side by side.
@@ -138,6 +138,13 @@ On a Linux PC with a big NVIDIA GPU (48 GB or more of memory; about 86 GB to dow
 sh install-comfyui-unix.sh wan14b flux
 ```
 
+To also restyle photos (redraw one as a cartoon, a watercolour, …) add `kontext`, FLUX.1 Kontext
+(about 18 GB more; its licence is non-commercial):
+
+```bash
+sh install-comfyui-unix.sh kontext
+```
+
 Then let HomeLLM pick it up, and restart:
 
 ```bash
@@ -179,6 +186,7 @@ running: that starts a second copy, which knocks the first off for a moment.
 | `name` | The name shown in your device list |
 | `model` | The Ollama chat model, e.g. `gemma3:12b` |
 | `images`, `videos` | `comfyui` to make pictures and videos in chat |
+| `restyle` | `comfyui` to restyle photos (needs the `kontext` models) |
 | `files-dir` | The one folder the chat can read and write (`init` makes `~/HomeLLM Files`); remove it to turn file access off |
 | `comfy-dir` | Where ComfyUI is installed |
 | `studio` | Where `homellm-studio` is, to run Studio |

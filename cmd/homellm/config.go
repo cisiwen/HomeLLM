@@ -133,6 +133,10 @@ func runInit(args []string) {
 			// twice the memory, and ~5x slower once that swaps. Keep them fp8.
 			settings["comfy-args"] = "--fp8_e4m3fn-unet --fp8_e4m3fn-text-enc"
 		}
+		// Photo restyling, when its model (install-comfyui-unix.sh kontext) is there.
+		if isFile(filepath.Join(dir, "models", "diffusion_models", home.DefaultFluxKontext.Model)) {
+			settings["restyle"] = "comfyui"
+		}
 	}
 	if exe, err := os.Executable(); err == nil {
 		studio := filepath.Join(filepath.Dir(exe), "homellm-studio"+filepath.Ext(exe))
@@ -179,4 +183,9 @@ func pickOllamaModel() string {
 func comfyInstalled(dir string) bool {
 	python, _ := home.ComfyUIPaths(dir)
 	return python != ""
+}
+
+func isFile(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && !fi.IsDir()
 }

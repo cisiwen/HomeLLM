@@ -2,10 +2,11 @@
 # Installs (or updates) ComfyUI for HomeLLM Studio on macOS or Linux, and downloads the models
 # Studio's workflows use, from Comfy-Org's ComfyUI repackages on Hugging Face:
 #
-#   sh deploy/install-comfyui-unix.sh [wan14b] [wan5b] [flux]      (default: wan14b flux)
+#   sh deploy/install-comfyui-unix.sh [wan14b] [wan5b] [flux] [kontext]      (default: wan14b flux)
 #
 # wan5b is Wan 2.2's 5B text/image-to-video model: for Macs and GPUs with less than ~48 GB,
-# where the two 14B models don't fit in memory together.
+# where the two 14B models don't fit in memory together. kontext is FLUX.1 Kontext [dev], which
+# restyles photos (homellm -restyle comfyui; about 18 GB, non-commercial licence).
 #
 # ComfyUI goes in HomeLLM's folder (~/Library/Application Support/HomeLLM/ComfyUI on a Mac,
 # ~/.config/HomeLLM/ComfyUI on Linux), with its own Python (via uv). Downloads resume if
@@ -72,7 +73,13 @@ for s in $sets; do
       get text_encoders "$wan21/text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors"
       ;;
     flux) get checkpoints "$hf/Comfy-Org/flux1-schnell/resolve/main/flux1-schnell-fp8.safetensors" ;;
-    *) echo "unknown model set: $s (wan14b, wan5b, flux)" >&2; exit 1 ;;
+    kontext)
+      get diffusion_models "$hf/Comfy-Org/flux1-kontext-dev_ComfyUI/resolve/main/split_files/diffusion_models/flux1-dev-kontext_fp8_scaled.safetensors"
+      get text_encoders "$hf/comfyanonymous/flux_text_encoders/resolve/main/clip_l.safetensors"
+      get text_encoders "$hf/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn_scaled.safetensors"
+      get vae "$hf/Comfy-Org/Lumina_Image_2.0_Repackaged/resolve/main/split_files/vae/ae.safetensors"
+      ;;
+    *) echo "unknown model set: $s (wan14b, wan5b, flux, kontext)" >&2; exit 1 ;;
   esac
 done
 echo "Models ready."
