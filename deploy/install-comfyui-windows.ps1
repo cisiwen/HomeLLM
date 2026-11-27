@@ -13,7 +13,7 @@ on 127.0.0.1 - HomeLLM is its only client; nothing on the network can reach it.
 param(
     [Parameter(Mandatory)][string]$ComfyDir,
     [int]$Port = 8188,
-    # Extra ComfyUI flags, e.g. the memory options Wan 2.2 needs on some machines (see README).
+    # Extra ComfyUI flags, e.g. the memory options Wan 2.2 needs on some machines (see docs/developer.md).
     [string]$ExtraArgs = ""
 )
 $ErrorActionPreference = "Stop"
