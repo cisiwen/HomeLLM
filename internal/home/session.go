@@ -299,7 +299,11 @@ func (s *session) runRequest(ctx context.Context, m protocol.Peer) {
 
 	s.log.Info("generating", "id", m.ID, "model", m.Model, "messages", len(msgs))
 	start := time.Now()
-	err = s.agent.cfg.Backend.Stream(ctx, m.Model, msgs, func(delta string) error {
+	stream := s.agent.cfg.Backend.Stream
+	if cb, ok := s.agent.cfg.Backend.(ChatBackend); ok {
+		stream = cb.StreamChat // may use tools, e.g. the shared folder
+	}
+	err = stream(ctx, m.Model, msgs, func(delta string) error {
 		s.send(s.chat, protocol.Peer{Type: protocol.PeerChunk, ID: m.ID, Delta: delta})
 		return nil
 	})

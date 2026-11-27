@@ -10,6 +10,8 @@ Your chats, photos and videos never pass through anyone else's server.
 What you can do with it:
 
 - **Chat** with a local AI model (through [Ollama](https://ollama.com)), including about photos.
+- **Work with files** in one shared folder on your computer (`~/HomeLLM Files`): ask it to
+  write a document, make a small website, or read and summarise something you put there.
 - **Make pictures** from a description (FLUX).
 - **Turn a photo into a video**, or make a video from a description (Wan 2.2).
 - **HomeLLM Studio**: a playground for learning image-to-video and text-to-video, where every
@@ -177,10 +179,22 @@ running: that starts a second copy, which knocks the first off for a moment.
 | `name` | The name shown in your device list |
 | `model` | The Ollama chat model, e.g. `gemma3:12b` |
 | `images`, `videos` | `comfyui` to make pictures and videos in chat |
+| `files-dir` | The one folder the chat can read and write (`init` makes `~/HomeLLM Files`); remove it to turn file access off |
 | `comfy-dir` | Where ComfyUI is installed |
 | `studio` | Where `homellm-studio` is, to run Studio |
 
 `homellm -h` lists every setting (the names are the same as the command-line flags).
+
+## The shared folder
+
+The chat can list, read, create and change files in **one folder**, `~/HomeLLM Files`, and
+nothing else on your computer: paths that lead outside it (`..`, `/etc/…`, links) are refused,
+and it has no way to delete files. Each reply shows what it did (`💾 Created notes/plan.md`).
+
+Anyone you've paired can ask it to change files there, and so can instructions hidden in text it
+reads (a pasted web page, say). So keep only things in that folder you're happy for the chat to
+change, and copy anything important out. To turn file access off, remove `files-dir` from
+`config.json` and restart.
 
 ## If something goes wrong
 

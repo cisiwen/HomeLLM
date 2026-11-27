@@ -378,6 +378,17 @@ tunnel-client serve -listen 127.0.0.1:8000 -port 8000 -cognito-pool ap-southeast
 The password comes from `$TUNNEL_PASSWORD` or a prompt. If the client's network blocks UDP,
 pass `-turn turn:host:3478 -turn-user ... -turn-pass ...` to both sides.
 
+## Shared folder (file tools)
+
+With `-files-dir`, chat replies (`Ollama.StreamChat`) send the model four OpenAI-style tools,
+`list_files`, `read_file`, `write_file` and `make_folder` (`internal/home/drive.go`), plus a
+system prompt about them. When the model calls tools, HomeLLM runs them, streams a one-line note
+per call to the client as ordinary chat text, and asks the model again with the results, up to
+12 rounds. Paths go through `os.Root`, which refuses anything that resolves outside the folder,
+symlinks included; there's no delete tool. Reads are limited to 200 KB of UTF-8 text, writes to
+2 MB. Needs a model with tool support (`ollama show <model>` lists `tools`). Other model calls
+(writing image prompts) use plain `Stream`, without tools.
+
 ## Data channel protocol
 
 The phone creates two ordered, reliable channels:

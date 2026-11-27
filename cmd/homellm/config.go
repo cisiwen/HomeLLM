@@ -115,6 +115,13 @@ func runInit(args []string) {
 		"llm":    "ollama",
 		"model":  pickOllamaModel(),
 	}
+	// A shared folder the chat can work in (and only there).
+	if userHome, err := os.UserHomeDir(); err == nil {
+		dir := filepath.Join(userHome, "HomeLLM Files")
+		if os.MkdirAll(dir, 0o755) == nil {
+			settings["files-dir"] = dir
+		}
+	}
 	// Picture and video making, and Studio, when ComfyUI (deploy/install-comfyui-unix.sh) and
 	// homellm-studio are installed next to HomeLLM.
 	if dir := filepath.Join(appDir(), "ComfyUI"); comfyInstalled(dir) {
