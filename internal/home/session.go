@@ -189,7 +189,8 @@ func (s *session) onChat(data []byte) {
 		b := s.agent.cfg.Backend
 		s.send(s.chat, protocol.Peer{Type: protocol.PeerHello, Name: s.agent.id.Name, Model: b.DefaultModel(), Vision: b.Vision(),
 			Images: s.agent.cfg.Images != nil, Videos: s.agent.cfg.Videos != nil, Sound: s.agent.cfg.Sound != nil,
-			Music: s.agent.canMakeMusic(), Restyle: s.agent.cfg.Restyle != nil, Apps: s.agent.appNames()})
+			Music: s.agent.canMakeMusic(), Restyle: s.agent.cfg.Restyle != nil, Apps: s.agent.appNames(),
+			History: s.agent.cfg.Chats != nil})
 		go s.deliverHeld()
 	case protocol.PeerRequest:
 		if ctx, ok := s.track(m.ID); ok {
@@ -215,6 +216,8 @@ func (s *session) onChat(data []byte) {
 		if ctx, ok := s.trackVideo(m.ID); ok {
 			go s.runAddMusic(ctx, m)
 		}
+	case protocol.PeerChatList, protocol.PeerChatOpen, protocol.PeerChatDelete, protocol.PeerChatRename:
+		go s.onChatHistory(m)
 	case protocol.PeerCancel:
 		s.mu.Lock()
 		cancel := s.inflight[m.ID]
@@ -273,14 +276,50 @@ func (s *session) runRequest(ctx context.Context, m protocol.Peer) {
 		fail(err)
 		return
 	}
+	chats := s.agent.cfg.Chats
+	saved := chats != nil && m.Chat != ""
+	if saved {
+		// A saved chat: m.Messages is only the new turn. Put the saved conversation in front
+		// of it, and save the turn now, so it's kept even if the reply fails.
+		if msgs, err = s.withSavedHistory(m.Chat, msgs); err != nil {
+			fail(err)
+			return
+		}
+		if err := s.saveTurns(m.Chat, msgs[len(msgs)-len(m.Messages):]); err != nil {
+			fail(fmt.Errorf("saving the chat: %w", err))
+			return
+		}
+	}
 	if n := s.agent.cfg.ContextTokens; n > 0 {
-		// Every request carries the whole conversation; keep a quarter of the context free
-		// for the reply.
+		// Keep a quarter of the context free for the reply.
 		if trimmed := trimHistory(msgs, n*3/4); len(trimmed) < len(msgs) {
 			s.log.Info("trimmed history to fit the context", "id", m.ID, "dropped", len(msgs)-len(trimmed))
 			msgs = trimmed
 		}
 	}
+	if saved {
+		// Older pictures were counted, not read, until trimming decided which are needed.
+		if err := s.loadSavedImages(m.Chat, msgs); err != nil {
+			fail(err)
+			return
+		}
+	}
+	var reply strings.Builder
+	// saveReply keeps whatever arrived, even if it was stopped or cut off part way. It runs
+	// before done/error goes out, so a chat reopened straight after has the reply.
+	saveReply := func() {
+		if !saved {
+			return
+		}
+		saved = false // once
+		if reply.Len() > 0 {
+			if err := chats.Append(s.userID, m.Chat, []StoredTurn{{Role: "assistant", Content: reply.String()}}, nil); err != nil {
+				s.log.Warn("saving the reply failed", "chat", m.Chat, "err", err)
+			}
+		}
+		s.sendChatList()
+	}
+	fail = func(err error) { saveReply(); s.failRequest(m.ID, err) }
 
 	// One GPU only handles a few generations at once; queue the rest.
 	select {
@@ -304,6 +343,7 @@ func (s *session) runRequest(ctx context.Context, m protocol.Peer) {
 		stream = cb.StreamChat // may use tools, e.g. the shared folder
 	}
 	err = stream(ctx, m.Model, msgs, func(delta string) error {
+		reply.WriteString(delta)
 		s.send(s.chat, protocol.Peer{Type: protocol.PeerChunk, ID: m.ID, Delta: delta})
 		return nil
 	})
@@ -312,6 +352,7 @@ func (s *session) runRequest(ctx context.Context, m protocol.Peer) {
 		return
 	}
 	s.log.Info("done", "id", m.ID, "took", time.Since(start).Round(time.Millisecond))
+	saveReply()
 	s.send(s.chat, protocol.Peer{Type: protocol.PeerDone, ID: m.ID})
 }
 

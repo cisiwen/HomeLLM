@@ -396,6 +396,13 @@ The phone creates two ordered, reliable channels:
 - **`chat`**: `hello`; `request {id, messages[{role, content, image_ids}]}`; replies stream as
   `chunk {id, delta}` and end with `done {id}` or `error {id, message}`; `cancel {id}` stops
   generation.
+  **Saved chats** (hello says `history`; on by default, `-history=false` turns it off): the PC
+  keeps each signed-in user's chats in `<-dir>/chats/<user hash>/`. `chat_list` returns
+  `{chats[{id, title, updated}]}`; `chat_open {chat}` returns `chat_history {chat, title,
+  messages}` and then sends the chat's pictures on the files channel; `chat_delete {chat}` and
+  `chat_rename {chat, title}` reply with `chat_list`. A `request` with `chat` set carries only
+  the new user turn: the PC puts the saved conversation in front of it and saves the turn and
+  the reply. Without `chat` (the Android app today) nothing changes.
 - **`files`**: `file_start {id, mime, size, sha256}`, 16 KiB binary chunks, then `file_end {id}`.
   It's a separate channel so an image doesn't hold up streamed tokens. The phone limits how much
   data it queues (`bufferedAmount`) and downscales photos to 1280 px first.

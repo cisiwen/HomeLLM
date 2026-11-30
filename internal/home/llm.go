@@ -24,6 +24,9 @@ type LLMMessage struct {
 	Role    string
 	Content string
 	Images  []Image
+	// savedImages, for a turn of a saved chat: the pictures' file names in the ChatStore.
+	// Images then holds empty placeholders (so trimming can count them) until they're read.
+	savedImages []string
 }
 
 // Backend generates a streamed reply. onDelta is called for each piece of text in order;
@@ -317,6 +320,9 @@ func (Mock) Stream(ctx context.Context, _ string, msgs []LLMMessage, onDelta fun
 	reply := "You said: " + last.Content
 	for i, img := range last.Images {
 		reply += fmt.Sprintf(" [image %d: %s, %d bytes]", i+1, img.MIME, len(img.Data))
+	}
+	if len(msgs) > 1 {
+		reply += fmt.Sprintf(" (and I can see %d earlier messages)", len(msgs)-1)
 	}
 	for i, w := range strings.SplitAfter(reply, " ") {
 		if i > 0 {
