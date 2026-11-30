@@ -120,6 +120,7 @@ class Connection {
     this.incoming = null;   // { start, parts, size }
     this.files = new Map(); // file_id -> Blob
     this.done = new Map();  // file_id -> image_done / video_done
+    this.expect = new Map(); // file_id -> callback(blob), for a saved chat's pictures
   }
 
   async connect() {
@@ -220,6 +221,8 @@ class Connection {
       case 'error': case 'file_error': this.on.error?.(id, m.message || 'failed'); break;
       case 'image_prompt': this.on.prompt?.(id, m.prompt); break;
       case 'image_progress': this.on.progress?.(id, m.step, m.steps, m.stage || ''); break;
+      case 'chat_list': this.on.chatList?.(m.chats || []); break;
+      case 'chat_history': this.on.chatHistory?.(m); break;
       case 'image_done': case 'video_done':
         this.done.set(m.file_id, m); this.deliver(m.file_id); break;
     }
@@ -252,11 +255,24 @@ class Connection {
 
   // A result is complete once both its *_done message and its bytes are here, in either order.
   deliver(fileId) {
+    const want = this.expect.get(fileId);
+    if (want && this.files.has(fileId)) {
+      const b = this.files.get(fileId);
+      this.expect.delete(fileId); this.files.delete(fileId);
+      return want(b);
+    }
     const d = this.done.get(fileId), blob = this.files.get(fileId);
     if (!d || !blob) return;
     this.done.delete(fileId); this.files.delete(fileId);
     if (d.type === 'video_done') this.on.video?.(d.id, blob, d);
     else this.on.image?.(d.id, blob, d);
+  }
+
+  // expectFile calls cb with a file the PC sends without a *_done message (a saved chat's
+  // pictures), whether it has already arrived or comes later.
+  expectFile(fileId, cb) {
+    this.expect.set(fileId, cb);
+    this.deliver(fileId);
   }
 
   send(obj) {

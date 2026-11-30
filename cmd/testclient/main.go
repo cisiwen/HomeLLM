@@ -47,11 +47,13 @@ func main() {
 		restyle     = flag.Bool("restyle", false, "with -image: redraw it in -style (default a cartoon)")
 		style       = flag.String("style", "", "with -restyle: the style, e.g. watercolour")
 		timeout     = flag.Duration("timeout", 2*time.Minute, "overall timeout")
+		chatID      = flag.String("chat", "", "send the prompt in this saved chat: the home server keeps the conversation")
+		openChat    = flag.String("open-chat", "", "print this saved chat (and the chat list) instead of chatting")
 	)
 	flag.Parse()
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	opts := imagineOpts{prompt: *imagine, enhance: *enhance, out: *out, animate: *animate, restyle: *restyle, style: *style}
+	opts := imagineOpts{prompt: *imagine, enhance: *enhance, out: *out, animate: *animate, restyle: *restyle, style: *style, chat: *chatID, openChat: *openChat}
 	if err := run(ctx, *qrJSON, *qrFile, *user, *skipPair, *prompt, *image, *cancelAfter, opts); err != nil {
 		fmt.Fprintln(os.Stderr, "FAIL:", err)
 		os.Exit(1)
@@ -65,6 +67,8 @@ type imagineOpts struct {
 	animate string
 	restyle bool
 	style   string
+	// chat sends the request in a saved chat; openChat prints a saved chat.
+	chat, openChat string
 }
 
 func run(ctx context.Context, qrJSON, qrFile, user string, skipPair bool, prompt, image string, cancelAfter time.Duration, im imagineOpts) error {
@@ -234,7 +238,10 @@ func run(ctx context.Context, qrJSON, qrFile, user string, skipPair bool, prompt
 	if err != nil {
 		return err
 	}
-	fmt.Printf("home server: name=%q model=%q vision=%v images=%v\n", hello.Name, hello.Model, hello.Vision, hello.Images)
+	fmt.Printf("home server: name=%q model=%q vision=%v images=%v history=%v\n", hello.Name, hello.Model, hello.Vision, hello.Images, hello.History)
+	if im.openChat != "" {
+		return printSavedChat(ctx, im.openChat, func(p protocol.Peer) error { return send(chat, p) }, incoming, received)
+	}
 	if im.prompt != "" {
 		<-filesOpen
 		return runImagine(ctx, im, func(p protocol.Peer) error { return send(chat, p) }, incoming, received)
@@ -293,7 +300,7 @@ func run(ctx context.Context, qrJSON, qrFile, user string, skipPair bool, prompt
 
 	// 6. Request and streamed reply.
 	reqID := "req-" + randomHex(4)
-	if err := send(chat, protocol.Peer{Type: protocol.PeerRequest, ID: reqID, Messages: []protocol.ChatMessage{{Role: "user", Content: prompt, ImageIDs: imageIDs}}}); err != nil {
+	if err := send(chat, protocol.Peer{Type: protocol.PeerRequest, ID: reqID, Chat: im.chat, Messages: []protocol.ChatMessage{{Role: "user", Content: prompt, ImageIDs: imageIDs}}}); err != nil {
 		return err
 	}
 	if cancelAfter > 0 {
@@ -318,6 +325,44 @@ func run(ctx context.Context, qrJSON, qrFile, user string, skipPair bool, prompt
 			return fmt.Errorf("home server error: %s", p.Message)
 		}
 	}
+}
+
+// printSavedChat lists the user's saved chats, then prints one of them and counts the pictures
+// that come with it.
+func printSavedChat(ctx context.Context, id string, send func(protocol.Peer) error, incoming <-chan protocol.Peer, received <-chan []byte) error {
+	if err := send(protocol.Peer{Type: protocol.PeerChatList}); err != nil {
+		return err
+	}
+	if err := send(protocol.Peer{Type: protocol.PeerChatOpen, Chat: id}); err != nil {
+		return err
+	}
+	pictures := -1
+	for pictures != 0 {
+		select {
+		case p := <-incoming:
+			switch p.Type {
+			case protocol.PeerChatList:
+				for _, c := range p.Chats {
+					fmt.Printf("chat %s %q updated %s\n", c.ID, c.Title, time.UnixMilli(c.Updated).Format(time.TimeOnly))
+				}
+			case protocol.PeerChatHistory:
+				fmt.Printf("== %s %q, %d messages\n", p.Chat, p.Title, len(p.Messages))
+				pictures = 0
+				for _, m := range p.Messages {
+					fmt.Printf("%s: %s %v\n", m.Role, m.Content, m.ImageIDs)
+					pictures += len(m.ImageIDs)
+				}
+			case protocol.PeerError:
+				return fmt.Errorf("home server error: %s", p.Message)
+			}
+		case data := <-received:
+			fmt.Printf("received a saved picture (%d bytes)\n", len(data))
+			pictures--
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
 }
 
 func next(ctx context.Context, ch <-chan protocol.Peer) (protocol.Peer, error) {

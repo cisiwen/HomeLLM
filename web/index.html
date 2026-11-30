@@ -29,6 +29,7 @@
 <!-- App -->
 <section id="app" hidden>
   <header>
+    <button class="ghost icon" id="chatsBtn" title="Your chats" hidden>☰</button>
     <div class="logo">Home<b>LLM</b></div>
     <select id="deviceSelect" title="Your paired PCs"></select>
     <span class="status" id="status"><span class="dot"></span><span id="statusText">not connected</span></span>
@@ -48,7 +49,21 @@
     <button data-mode="image">Image</button>
     <button data-mode="video">Video</button>
     <button data-mode="restyle">Restyle</button>
+    <div class="spacer"></div>
+    <button class="ghost small newChat" id="newChatBtn" hidden title="Start a new conversation">＋ New chat</button>
   </nav>
+
+  <div id="chatsShade" hidden></div>
+  <aside id="chatsPanel" hidden>
+    <div class="row">
+      <b>Your chats</b>
+      <div class="spacer"></div>
+      <button class="ghost small" id="chatsClose" title="Close">✕</button>
+    </div>
+    <button class="primary" id="chatsNew">＋ New chat</button>
+    <p class="muted small">Saved on your PC, not anywhere else.</p>
+    <ul id="chatList"></ul>
+  </aside>
 
   <main id="feed"></main>
 

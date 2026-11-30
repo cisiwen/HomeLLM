@@ -148,6 +148,13 @@ type Peer struct {
 	Restyle bool   `json:"restyle,omitempty"`
 	// hello: web apps on the PC reachable over ChannelHTTP (see httprelay.go).
 	Apps []string `json:"apps,omitempty"`
+	// hello: this server saves chats (PeerChatList and friends).
+	History bool `json:"history,omitempty"`
+
+	// chat: request / chat_open / chat_history / chat_delete / chat_rename. A saved chat's id.
+	Chat  string        `json:"chat,omitempty"`
+	Title string        `json:"title,omitempty"`
+	Chats []ChatSummary `json:"chats,omitempty"`
 
 	// chat: imagine / image_prompt / image_progress / image_done
 	Prompt  string `json:"prompt,omitempty"`
@@ -175,7 +182,10 @@ type Peer struct {
 const (
 	// chat, phone -> home: {}. home -> phone: {name, model, vision}.
 	PeerHello = "hello"
-	// chat, phone -> home: {id, model?, messages}.
+	// chat, phone -> home: {id, model?, messages, chat?}. Without chat, messages is the whole
+	// conversation and nothing is saved. With chat (a saved conversation's id, see
+	// PeerChatList), messages is only the new user turn: the home server puts the saved
+	// conversation in front of it, and saves the turn and the reply.
 	PeerRequest = "request"
 	// chat, home -> phone: {id, delta}.
 	PeerChunk = "chunk"
@@ -228,6 +238,21 @@ const (
 	// the clip.
 	PeerAddMusic = "add_music"
 
+	// Saved chats, on servers whose hello says history. Each is the user's own: the home server
+	// keeps them per signed-in user, on its own disk.
+	//
+	// chat, phone -> home: {}. home -> phone: {chats[{id, title, updated}]}, newest first. The
+	// home server also sends chat_list unasked after a saved chat changes.
+	PeerChatList = "chat_list"
+	// chat, phone -> home: {chat}. home -> phone: chat_history {chat, title, messages}. A
+	// message's image_ids are files the home server then sends on the files channel.
+	PeerChatOpen    = "chat_open"
+	PeerChatHistory = "chat_history"
+	// chat, phone -> home: {chat}. Deletes it; the reply is chat_list.
+	PeerChatDelete = "chat_delete"
+	// chat, phone -> home: {chat, title}. The reply is chat_list.
+	PeerChatRename = "chat_rename"
+
 	// files, sender: {id, mime, size, sha256}, then binary chunks, then file_end {id}. Only one
 	// file is in flight per direction at a time, so the binary chunks need no header. Phones
 	// send photos this way; the home server sends generated images.
@@ -243,6 +268,13 @@ type ChatMessage struct {
 	Role     string   `json:"role"`
 	Content  string   `json:"content"`
 	ImageIDs []string `json:"image_ids,omitempty"`
+}
+
+// ChatSummary is one saved chat as listed by chat_list. Updated is in unix milliseconds.
+type ChatSummary struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Updated int64  `json:"updated"`
 }
 
 // FileChunkSize is the binary chunk size for the files channel. 16 KiB stays well inside every

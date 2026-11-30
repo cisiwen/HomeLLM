@@ -64,6 +64,9 @@ type Config struct {
 	// ContextTokens is the model's context size. Requests drop their oldest messages to fit,
 	// leaving room for the reply. 0 disables trimming.
 	ContextTokens int
+	// Chats saves each user's chat conversations on this PC; nil keeps no history (each
+	// request then carries the whole conversation, as the Android app's do).
+	Chats *ChatStore
 	// Apps are web apps on this PC that paired clients may use over ChannelHTTP, by name
 	// (e.g. "dubbing" -> http://127.0.0.1:8000). See ParseApps.
 	Apps map[string]*url.URL

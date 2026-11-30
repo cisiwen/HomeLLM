@@ -100,6 +100,7 @@ func main() {
 		controlAddr   = flag.String("control", defaultControlAddr, "localhost address `homellm pair` uses to reach this server (empty = off)")
 		logFile       = flag.String("log", "", "append all output to this file instead of the console (for running as a service)")
 		startOllama   = flag.Bool("start-ollama", true, "start `ollama serve` if -llm-url is a local Ollama that isn't running")
+		history       = flag.Bool("history", true, "save each user's chats on this PC (in -dir's chats folder) so they can come back to them")
 		filesDir      = flag.String("files-dir", "", "a folder the chat model may list, read and write (and nothing outside it); empty = no file access")
 		comfyDir      = flag.String("comfy-dir", "", "a ComfyUI install on this machine to start (and keep running) when -comfy-url isn't answering")
 		comfyArgs     = flag.String("comfy-args", "", "extra ComfyUI command-line flags, space-separated (with -comfy-dir)")
@@ -222,6 +223,11 @@ func main() {
 		ice = append(ice, webrtc.ICEServer{URLs: []string{*turn}, Username: *turnUser, Credential: *turnPass})
 	}
 
+	var chatStore *home.ChatStore
+	if *history {
+		chatStore = &home.ChatStore{Dir: filepath.Join(*dir, "chats")}
+	}
+
 	con := newConsole()
 	var desk *pairDesk
 	agent := home.NewAgent(home.Config{
@@ -239,6 +245,7 @@ func main() {
 		MaxConcurrent:   *maxConcurrent,
 		IdleFree:        *idleFree,
 		ContextTokens:   *contextTokens,
+		Chats:           chatStore,
 		Approve: func(ctx context.Context, userID string) bool {
 			if *autoApprove {
 				return true
@@ -313,7 +320,7 @@ func main() {
 		}()
 	}
 
-	slog.Info("home server starting", "name", id.Name, "device", id.DeviceID, "llm", *llm, "model", backend.DefaultModel(), "files", *filesDir, "images", *images, "videos", *videos, "restyle", *restyle, "sound", *sound, "music", *music, "apps", appSpecs)
+	slog.Info("home server starting", "name", id.Name, "device", id.DeviceID, "llm", *llm, "model", backend.DefaultModel(), "files", *filesDir, "history", *history, "images", *images, "videos", *videos, "restyle", *restyle, "sound", *sound, "music", *music, "apps", appSpecs)
 	fmt.Println(`Type "p" + Enter to show a pairing QR.`)
 	if err := agent.Run(ctx); err != nil && ctx.Err() == nil {
 		fatal("agent stopped", err)

@@ -38,6 +38,7 @@ function signOut() {
   conn?.close();
   conn = null;
   pool.getCurrentUser()?.signOut();
+  chats = []; currentChat = ''; clearChatFeed(); closeChats();
   $('app').hidden = true;
   $('signin').hidden = false;
 }
@@ -176,6 +177,11 @@ let history = [];                // chat turns: { role, content, imageIds }
 const jobs = new Map();          // request id -> { el, kind, ... }
 let chatReq = null;              // the chat reply being streamed: { id, el, text }
 let waiters = [];                // resolve fns waiting for a connection
+// Saved chats, when the PC keeps them (its hello says history). currentChat is the open one's
+// id ('' = a new chat, saved once its first message is sent), remembered per PC.
+let chats = [];
+let currentChat = '';
+const chatKey = () => 'chat.' + selectedId;
 
 function setStatus(kind, text) {
   $('status').querySelector('.dot').className = 'dot ' + kind;
@@ -207,9 +213,19 @@ function handlers(isCurrent) {
       caps = hello;
       $('dubLink').hidden = !(hello.apps || []).includes('dubbing');
       $('studioLink').hidden = !(hello.apps || []).includes('studio');
+      $('chatsBtn').hidden = $('newChatBtn').hidden = !hello.history;
+      if (!hello.history) closeChats();
       applyMode();
+      if (hello.history) {
+        currentChat = store.get(chatKey(), '');
+        conn.send({ type: 'chat_list' });
+        // Show the saved copy: it also has whatever arrived while this browser was away.
+        if (currentChat && !chatReq) conn.send({ type: 'chat_open', chat: currentChat });
+      }
       waiters.forEach((w) => w.resolve(conn)); waiters = [];
     }),
+    chatList: guard((list) => { chats = list; renderChats(); }),
+    chatHistory: guard((m) => showSavedChat(m)),
     disconnected: guard((reason) => {
       caps = null;
       setStatus('bad', reason + ' · click to retry');
@@ -353,6 +369,96 @@ function jobDone(id, blob, d) {
   scrollDown();
 }
 
+// ----- saved chats -----
+
+function openChats() { $('chatsPanel').hidden = $('chatsShade').hidden = false; renderChats(); }
+function closeChats() { $('chatsPanel').hidden = $('chatsShade').hidden = true; }
+
+function when(ms) {
+  const d = new Date(ms), now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const days = (now - d) / 864e5;
+  if (days < 6) return d.toLocaleDateString([], { weekday: 'long' });
+  return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+}
+
+function renderChats() {
+  const ul = $('chatList');
+  if (!chats.length) { ul.innerHTML = '<li class="none">No saved chats yet.</li>'; return; }
+  ul.innerHTML = chats.map((c) => `<li data-id="${esc(c.id)}" class="${c.id === currentChat ? 'on' : ''}">
+      <span class="t">${esc(c.title || 'Untitled')}<small>${esc(when(c.updated))}</small></span>
+      <button data-act="rename" title="Rename">✎</button><button data-act="delete" title="Delete">🗑</button></li>`).join('');
+}
+
+function clearChatFeed() {
+  // Pictures and clips still being made stay; the conversation's messages go.
+  const feed = $('feed');
+  const keep = [...jobs.values()].filter((j) => !j.finished).map((j) => j.el);
+  feed.innerHTML = '';
+  keep.forEach((el) => feed.appendChild(el));
+  history = [];
+  renderEmpty();
+}
+
+function newChat() {
+  if (chatReq) { conn?.send({ type: 'cancel', id: chatReq.id }); finishChat('(stopped)'); }
+  currentChat = '';
+  store.set(chatKey(), '');
+  clearChatFeed();
+  renderChats();
+  closeChats();
+  if (mode !== 'chat') setMode('chat');
+  $('input').focus();
+}
+
+function openChat(id) {
+  closeChats();
+  if (id === currentChat && $('feed').querySelector('.msg')) return;
+  if (chatReq) { conn?.send({ type: 'cancel', id: chatReq.id }); finishChat('(stopped)'); }
+  currentChat = id;
+  store.set(chatKey(), id);
+  if (mode !== 'chat') setMode('chat');
+  renderChats();
+  conn?.send({ type: 'chat_open', chat: id });
+}
+
+function showSavedChat(m) {
+  if (m.chat !== currentChat || chatReq) return; // another chat was picked meanwhile
+  clearChatFeed();
+  for (const t of m.messages || []) {
+    const el = addMsg(t.role, t.content);
+    for (const fid of t.image_ids || []) {
+      const img = document.createElement('img');
+      img.className = 'thumb';
+      img.hidden = true;
+      el.parentElement.insertBefore(img, el);
+      conn?.expectFile(fid, (blob) => { img.src = URL.createObjectURL(blob); img.hidden = false; });
+    }
+  }
+  if (!(m.messages || []).length) {
+    // Deleted on another device, or never saved: start fresh.
+    currentChat = ''; store.set(chatKey(), ''); renderChats();
+  }
+}
+
+function onChatListClick(e) {
+  const li = e.target.closest('li[data-id]'); if (!li) return;
+  const id = li.dataset.id;
+  const act = e.target.closest('button')?.dataset.act;
+  if (act === 'delete') {
+    const c = chats.find((x) => x.id === id);
+    if (!confirm(`Delete “${c?.title || 'this chat'}”? This can't be undone.`)) return;
+    conn?.send({ type: 'chat_delete', chat: id });
+    if (id === currentChat) newChat();
+  } else if (act === 'rename') {
+    const c = chats.find((x) => x.id === id);
+    const title = prompt('Rename chat', c?.title || '');
+    if (title && title.trim()) conn?.send({ type: 'chat_rename', chat: id, title: title.trim() });
+  } else {
+    openChat(id);
+  }
+}
+
 // ----- composer -----
 
 const STYLES = ['cartoon', 'anime', 'watercolour painting', '3D animated film', 'oil painting', 'pencil sketch', 'pixel art', 'comic book'];
@@ -460,13 +566,21 @@ async function send() {
     history.push({ role: 'user', content: text, imageIds });
     if (att) { attachment = null; $('attachRow').hidden = true; }
     const id = crypto.randomUUID();
-    const messages = history.map((t) => {
-      const ids = (t.imageIds || []).filter((x) => c.sentIds.has(x));
-      return ids.length ? { role: t.role, content: t.content, image_ids: ids } : { role: t.role, content: t.content };
-    });
+    let req;
+    if (caps.history) {
+      // The PC keeps the conversation: send only the new turn.
+      if (!currentChat) { currentChat = crypto.randomUUID(); store.set(chatKey(), currentChat); }
+      req = { type: 'request', id, chat: currentChat, messages: [imageIds.length ? { role: 'user', content: text, image_ids: imageIds } : { role: 'user', content: text }] };
+    } else {
+      const messages = history.map((t) => {
+        const ids = (t.imageIds || []).filter((x) => c.sentIds.has(x));
+        return ids.length ? { role: t.role, content: t.content, image_ids: ids } : { role: t.role, content: t.content };
+      });
+      req = { type: 'request', id, messages };
+    }
     chatReq = { id, el: addMsg('assistant', ''), text: '' };
     chatReq.el.classList.add('typing');
-    if (!c.send({ type: 'request', id, messages })) finishChat(null, 'not connected');
+    if (!c.send(req)) finishChat(null, 'not connected');
     applyMode();
     return;
   }
@@ -522,7 +636,17 @@ function wire() {
   $('pairCancel').onclick = () => $('pairDialog').close();
   $('pairGo').onclick = pairNow;
   $('pairText').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); pairNow(); } });
-  $('deviceSelect').onchange = () => { selectedId = $('deviceSelect').value; store.set('selected', selectedId); connect(); };
+  $('deviceSelect').onchange = () => {
+    selectedId = $('deviceSelect').value; store.set('selected', selectedId);
+    chats = []; currentChat = ''; clearChatFeed(); connect();
+  };
+  $('chatsBtn').onclick = openChats;
+  $('chatsClose').onclick = closeChats;
+  $('chatsShade').onclick = closeChats;
+  $('chatsNew').onclick = newChat;
+  $('newChatBtn').onclick = newChat;
+  $('chatList').onclick = onChatListClick;
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('chatsPanel').hidden) closeChats(); });
   $('status').onclick = () => { if (!conn || conn.closed) { refreshDevices().then(connect); } };
   $('tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) setMode(b.dataset.mode); };
   $('sendBtn').onclick = send;
